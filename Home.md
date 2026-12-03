@@ -1301,3 +1301,344 @@ io.on('connection', (socket) => {
     });
 
     socket.on('make-move', ({ from, to }) =>        
+                                                                                                       Отлично, давай сначала **гарантированно запустим и проверим Этап 3**, а потом сразу перейдём к Этапу 4 (добавим нормальную отрисовку карты прямо в браузере, чтобы ты видел клетки, армии и ходы бота визуально — это сделает игру настоящей, а не просто логами в консоли).
+
+---
+
+## 🧪 Как протестировать Этап 3 (Пошагово)
+
+### Шаг 1: Запуск сервера
+Убедись, что в терминале запущен сервер:
+```bash
+node server.js
+```
+Должно быть: `✅ База данных готова` и `🚀 Сервер запущен на порту 3000`.
+
+### Шаг 2: Регистрация и получение ID (Обязательно!)
+В отличие от прошлого этапа, теперь сервер жестко проверяет `playerId`. Нельзя просто так ходить под любым именем.
+
+1.  **Регистрируемся:**
+    ```bash
+    curl -X POST http://localhost:3000/api/register \
+      -H "Content-Type: application/json" \
+      -d "{\"username\":\"alex\",\"password\":\"12345\"}"
+    ```
+    👉 **Скопируй `id` из ответа.** Допустим, это `1`.
+
+2.  **Запоминаем данные:** Тебе понадобятся:
+    *   `username`: alex
+    *   `id`: 1
+
+> ⚠️ **Важно:** В коде `server.js` (Этап 3) есть строка `const sessionUser = { id: parseInt(userId), ... }`. Мы будем передавать этот `id` с фронтенда.
+
+### Шаг 3: Обновляем Frontend (`index.html`)
+Старый `index.html` не умеет передавать `userId`. Замени **весь** код в `index.html` на этот обновленный вариант. Он теперь запрашивает логин/пароль, получает реальный ID и создает игру «Против Бота».
+
+```html
+<!-- index.html - ЭТАП 3: Реальная авторизация и игра против бота -->
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Antiyoy MVP Stage 3</title>
+    <style>
+        body { font-family: sans-serif; padding: 20px; background: #2c3e50; color: white; }
+        .panel { background: #34495e; padding: 15px; border-radius: 8px; margin-bottom: 20px; }
+        input, button { padding: 8px; margin: 5px; }
+        #log { border: 1px solid #7f8c8d; height: 300px; overflow-y: scroll; padding: 10px; background: #000; color: #f1c40f; font-family: monospace; }
+        .cell { width: 40px; height: 40px; border: 1px solid #555; display: inline-block; margin: -1px; cursor: pointer; position: relative; }
+        .owner-1 { background-color: #e74c3c; } /* Твой цвет */
+        .owner--1 { background-color: #2ecc71; } /* Цвет бота */
+        .neutral { background-color: #555; }
+        .troops { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 12px; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <h1>Antiyoy: Человек vs Бот</h1>
+
+    <!-- ПАНЕЛЬ АВТОРИЗАЦИИ -->
+    <div id="auth-panel" class="panel">
+        <h3>Вход / Регистрация</h3>
+        <input type="text" id="inp-username" placeholder="Имя пользователя">
+        <input type="password" id="inp-password" placeholder="Пароль">
+        <br>
+        <button onclick="register()">Регистрация</button>
+        <button onclick="login()">Вход</button>
+        <p id="status-msg" style="color: yellow;"></p>
+    </div>
+
+    <!-- ПАНЕЛЬ ИГРЫ -->
+    <div id="game-panel" class="panel" style="display:none;">
+        <h3 id="game-title">Ожидание...</h3>
+        <div id="board-container" style="margin: 20px 0;"></div>
+        
+        <p>Статус: <span id="turn-status" style="font-weight:bold;">Ожидание...</span></p>
+        <p>Инструкция: Кликни по своей клетке (красная), затем по вражеской (зеленая), чтобы атаковать.</p>
+        <button id="btn-start-vs-bot" onclick="startVsBot()" disabled>Начать игру против Бота</button>
+    </div>
+
+    <div style="border-top: 1px solid #ccc; margin-top: 20px;">
+        <h4>Лог событий:</h4>
+        <div id="log"></div>
+    </div>
+
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+    <script>
+        let socket;
+        let currentUser = null; // { id, username }
+        let selectedCell = null;
+
+        function log(msg) {
+            const div = document.createElement('div');
+            div.innerText = `[${new Date().toLocaleTimeString()}] ${msg}`;
+            document.getElementById('log').appendChild(div);
+            document.getElementById('log').scrollTop = document.getElementById('log').scrollHeight;
+        }
+
+        // --- АВТОРИЗАЦИЯ ---
+        async function register() {
+            const name = document.getElementById('inp-username').value;
+            const pass = document.getElementById('inp-password').value;
+            try {
+                const res = await fetch('/api/register', {
+                    method: 'POST', headers: {'Content-Type':'application/json'},
+                    body: JSON.stringify({username:name, password:pass})
+                });
+                const data = await res.json();
+                if(res.ok) {
+                    alert('Успешно! Теперь войди.');
+                } else {
+                    alert(data.error);
+                }
+            } catch(e) { log(e.message); }
+        }
+
+        async function login() {
+            const name = document.getElementById('inp-username').value;
+            const pass = document.getElementById('inp-password').value;
+            try {
+                const res = await fetch('/api/login', {
+                    method: 'POST', headers: {'Content-Type':'application/json'},
+                    body: JSON.stringify({username:name, password:pass})
+                });
+                const data = await res.json();
+                if(res.ok) {
+                    currentUser = data.user;
+                    document.getElementById('status-msg').innerText = `Вошел как ${currentUser.username} (ID: ${currentUser.id})`;
+                    document.getElementById('auth-panel').style.display = 'none';
+                    document.getElementById('game-panel').style.display = 'block';
+                    document.getElementById('btn-start-vs-bot').disabled = false;
+                    
+                    // Подключаем сокет ТОЛЬКО после логина
+                    socket = io('http://localhost:3000');
+                    
+                    socket.on('connect', () => log('✅ Соединение с сервером установлено'));
+                    socket.on('game-state-sync', (data) => renderBoard(data.board));
+                    socket.on('game-update', handleGameUpdate);
+                    socket.on('move-rejected', (err) => alert('Ошибка хода: ' + err.reason));
+                } else {
+                    alert(data.error);
+                }
+            } catch(e) { log(e.message); }
+        }
+
+        // --- СОЗДАНИЕ ИГРЫ ---
+        function startVsBot() {
+            const roomName = 'room-' + Math.random().toString(36).substr(2, 5);
+            log(`Создание игры: ${roomName}`);
+            socket.emit('create-game-vs-bot', {
+                roomName: roomName,
+                userId: currentUser.id,
+                username: currentUser.username
+            });
+        }
+
+        // --- ОБРАБОТКА ХОДА ---
+        function selectCell(x, y) {
+            if (!selectedCell) {
+                // Выбираем источник
+                selectedCell = { x, y };
+                log(`Выбрана клетка-источник: ${x},${y}`);
+                highlightCell(x, y, 'yellow');
+            } else {
+                // Делаем ход
+                const from = selectedCell;
+                const to = { x, y };
+                
+                socket.emit('make-move', { from, to });
+                
+                // Сброс выделения
+                document.querySelectorAll('.cell').forEach(c => c.style.borderColor = '#555');
+                selectedCell = null;
+            }
+        }
+
+        function highlightCell(x, y, color) {
+             const cells = document.querySelectorAll('.cell');
+             cells.forEach(c => {
+                 if(c.dataset.x == x && c.dataset.y == y) c.style.borderColor = color;
+             });
+        }
+
+        // --- ОТРИСОВКА ДОСКИ ---
+        function renderBoard(board) {
+            const container = document.getElementById('board-container');
+            container.innerHTML = '';
+            
+            // Группируем по Y, чтобы было красиво
+            const grid = [];
+            board.forEach(cell => {
+                if (!grid[cell.y]) grid[cell.y] = [];
+                grid[cell.y][cell.x] = cell;
+            });
+
+            grid.forEach(row => {
+                row.forEach(cell => {
+                    const div = document.createElement('div');
+                    div.className = 'cell';
+                    div.dataset.x = cell.x;
+                    div.dataset.y = cell.y;
+                    
+                    // Цвета
+                    if (cell.owner === null) div.classList.add('neutral');
+                    else if (cell.owner === currentUser.id) div.classList.add('owner-1');
+                    else div.classList.add('owner--1'); // Бот имеет id -1
+
+                    // Войска
+                    const troopDiv = document.createElement('div');
+                    troopDiv.className = 'troops';
+                    troopDiv.innerText = cell.troops;
+                    div.appendChild(troopDiv);
+
+                    // Клик
+                    div.onclick = () => selectCell(cell.x, cell.y);
+                    
+                    container.appendChild(div);
+                });
+                container.appendChild(document.createElement('br'));
+            });
+        }
+
+        function handleGameUpdate(data) {
+            log(`Ход: ${data.source || 'Игрок'} -> ${data.move.from.x},${data.move.from.y} to ${data.move.to.x},${data.move.to.y}`);
+            
+            if (data.winner) {
+                document.getElementById('turn-status').innerText = `ПОБЕДИТЕЛЬ: ${data.winner.username}`;
+                document.getElementById('turn-status').style.color = 'green';
+                alert('Игра окончена!');
+                return;
+            }
+            
+            renderBoard(data.board);
+            
+            if (data.nextTurn) {
+                document.getElementById('turn-status').innerText = `Ход: ${data.nextTurn}`;
+                if (data.nextTurn === 'AI Bot') {
+                    document.getElementById('turn-status').style.color = 'red';
+                    log('⏳ Бот думает...');
+                } else {
+                    document.getElementById('turn-status').style.color = 'blue';
+                }
+            }
+        }
+    </script>
+</body>
+</html>
+```
+
+### Шаг 4: Тест (Сценарий "Человек vs Бот")
+
+1.  Открой `index.html` в браузере.
+2.  Введи `alex` / `12345` (или свои данные) и нажми **«Вход»**.
+3.  Панель авторизации исчезнет, появится карта (пока пустая или серая) и кнопка **«Начать игру против Бота»**.
+4.  Нажми кнопку.
+5.  **Магия:**
+    *   Сервер создаст комнату, добавит туда тебя (ID 1) и Бота (ID -1).
+    *   Карта заполнится цветами: **Красный** — твои земли, **Зеленый** — земли бота, **Серый** — нейтральные.
+    *   Ты увидишь надпись «Ход: Alex».
+6.  **Сделай ход:**
+    *   Кликни на красную клетку (у неё 5 войск).
+    *   Кликни на зеленую клетку рядом (у бота там 1-2 войска).
+    *   Если атака успешна: клетка станет красной, войска пересчитаются.
+    *   Через 1 секунду бот сделает свой ход (ты увидишь, как цвет меняется на зеленый, и в логе надпись «⏳ Бот думает...»).
+7.  Попробуй сделать неверный ход (кликни на свою клетку, потом на свою — это просто перемещение, ок; или кликни на клетку с большим количеством войск — получишь `alert` «Ошибка хода»).
+
+✅ **Если карта рисуется, бот ходит, и валидация работает — Этап 3 пройден!** Напиши «Готово», и мы переходим к **Этапу 4**.
+
+---
+
+## 🚀 Этап 4: Визуализация + Логика производства (Production)
+
+Сейчас игра слишком быстрая: войска не восстанавливаются, карта маленькая. На этом этапе мы добавим:
+1.  **Производство:** В конце каждого хода у всех твоих клеток добавляется +1 к войскам (как в Antiyoy). Это растянет партию и добавит стратегию.
+2.  **Улучшенный UI:** Добавим всплывающие подсказки (сколько войск нужно для атаки) при наведении.
+3.  **Фиксация победы:** Если у игрока не осталось клеток — мгновенный конец.
+
+### Что меняем в `server.js` (фрагмент для вставки)
+
+Найди функцию `processMove` в `server.js` и замени её на эту версию (добавлено производство):
+
+```javascript
+function processMove(roomName, playerId, fromCoords, toCoords) {
+    const game = activeGames[roomName];
+    if (!game || game.status !== 'active') return { success: false, error: 'Игра не активна' };
+
+    const currentPlayer = game.players[game.currentTurnIndex];
+    // Проверка очереди
+    if (currentPlayer.id !== playerId) {
+        return { success: false, error: 'Не ваш ход!' };
+    }
+
+    const fromCell = game.board.find(c => c.x === fromCoords.x && c.y === fromCoords.y);
+    const toCell = game.board.find(c => c.x === toCoords.x && c.y === toCoords.y);
+
+    if (!fromCell || !toCell) return { success: false, error: 'Неверные координаты' };
+    if (fromCell.owner !== playerId) return { success: false, error: 'Эта клетка не ваша!' };
+    if (fromCell.troops <= 1) return { success: false, error: 'Нужно больше 1 войска для атаки/перемещения' };
+
+    // --- ЛОГИКА БОЯ ---
+    if (toCell.owner === playerId) {
+        // Перемещение внутри своих земель (усиление)
+        fromCell.troops--;
+        toCell.troops++;
+    } else {
+        // АТАКА
+        if (fromCell.troops > toCell.troops) {
+            const losses = toCell.troops + 1; // Потери: все враги + 1 погибший свой
+            fromCell.troops -= losses;
+            
+            toCell.owner = playerId;
+            toCell.troops = Math.max(1, fromCell.troops); // Оставшиеся идут в атакуемую клетку
+        } else {
+            return { success: false, error: 'Слишком слабая атака!' };
+        }
+    }
+
+    // Переход хода
+    game.currentTurnIndex = (game.currentTurnIndex + 1) % game.players.length;
+    
+    // --- ЭТАП ПРОИЗВОДСТВА (НОВЫЙ) ---
+    // После того как ход сделан, ВСЕ клетки владельца получают +1 войска
+    game.board.forEach(cell => {
+        if (cell.owner === playerId && cell.troops < 20) { // Лимит 20 для баланса
+            cell.troops += 1;
+        }
+    });
+
+    // --- ПРОВЕРКА ПОБЕДЫ ---
+    const owners = [...new Set(game.board.map(c => c.owner).filter(o => o !== null))];
+    
+    // Если остался только один владелец (или ни одного, если все умерли одновременно)
+    if (owners.length === 1) {
+        game.status = 'finished';
+        const winnerObj = game.players.find(p => p.id === owners[0]);
+        return { 
+            success: true, 
+            move: { from: fromCoords, to: toCoords }, 
+            winner: winnerObj, 
+            finished: true 
+        };
+    }
+    
+    // Если у текущего игрока (которому только что перешел ход) нет клеток -> он проиграл
+    const nextPlayerId = game.players[game.currentTurnIndex].id;
+    const hasCells = game.board.some(c => c.
