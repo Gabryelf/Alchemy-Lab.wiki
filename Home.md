@@ -1871,4 +1871,339 @@ function processMove(roomName, playerId, fromCoords, toCoords) {
 2.  **Историю ходов:** Внизу появится список: «Alex захватил клетку (1,1)», «Bot укрепил (3,3)».
 3.  **Экран победы:** Красивое всплывающее окно вместо простого `alert`.
 
-**Жду твой отчёт:** Напиши **«Готово»**, если видишь рост войск и подсказки работают, или **«Ошибка»** + описание проблемы, если что-то не так. И мы идём дальше! 😎
+**Жду твой отчёт:** Напиши **«Готово»**, если видишь рост войск и подсказки работают, или **«Ошибка»** + описание проблемы, если что-то не так. И мы идём дальше! 😎                                        Ура! Значит, производство работает, подсказки всплывают, бот не спит — отлично. 🎉
+
+Теперь делаем **Этап 5: Анимация, история ходов и красивый экран победы**. Сейчас игра ощущается как таблица Excel: цифры меняются, но нет ощущения «живой» битвы. Добавим плавность, чтобы клетки переливались, а после победы выскакивало красивое окно, а не скучный `alert`.
+
+---
+
+## 🚀 Этап 5: Визуальные эффекты + UX
+
+### Что мы добавим:
+1.  **Анимация захвата:** Когда клетка меняет владельца, она будет мигать и плавно перекрашиваться (CSS-анимация).
+2.  **Лента событий (Log Feed):** Вместо чёрного окна с текстом сделаем аккуратную ленту внизу: «Alex захватил (0,1)», «Bot укрепил (4,4)».
+3.  **Экран победы:** Модальное окно с большим заголовком «ПОБЕДА!» и кнопкой «Новая игра». Никаких `alert()`.
+4.  **Подсветка доступных ходов:** При клике на свою клетку — подсвечиваются только те соседи, куда можно пойти (чтобы не тыкать в пустоту).
+
+---
+
+### 1. Обновляем `index.html` (Полностью заменяем весь файл)
+
+Здесь вся магия: CSS для анимации, JS для ленты событий и модального окна.
+
+```html
+<!-- index.html - ЭТАП 5: Анимации, лог и экран победы -->
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Antiyoy MVP Stage 5</title>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; padding: 20px; background: #2c3e50; color: white; margin: 0; }
+        .panel { background: #34495e; padding: 15px; border-radius: 8px; margin-bottom: 20px; box-shadow: 0 4px 6px rgba(0,0,0,0.3); }
+        input, button { padding: 8px 12px; margin: 5px; border: none; border-radius: 4px; cursor: pointer; }
+        button { background: #e74c3c; color: white; font-weight: bold; }
+        button:hover { background: #c0392b; }
+        button.secondary { background: #95a5a6; }
+        
+        /* --- СТИЛИ ДОСКИ --- */
+        #board-container { display: grid; gap: 2px; width: fit-content; }
+        .cell { 
+            width: 40px; height: 40px; 
+            border: 1px solid #555; 
+            cursor: pointer; position: relative;
+            transition: background-color 0.4s ease, transform 0.2s;
+            display: flex; align-items: center; justify-content: center;
+            font-weight: bold; font-size: 14px;
+        }
+        .cell:hover { transform: scale(1.05); z-index: 10; }
+        
+        /* Цвета */
+        .neutral { background-color: #555; }
+        .owner-1 { background-color: #e74c3c; } /* Игрок */
+        .owner--1 { background-color: #2ecc71; } /* Бот */
+        
+        /* Анимация захвата */
+        .capture-flash {
+            animation: flash-red 0.5s;
+        }
+        @keyframes flash-red {
+            0% { box-shadow: 0 0 10px red; }
+            50% { box-shadow: 0 0 20px red; }
+            100% { box-shadow: none; }
+        }
+
+        /* Подсветка доступных целей */
+        .valid-target { border-color: yellow; box-shadow: 0 0 8px yellow; }
+
+        /* Тропы внутри клетки */
+        .troops { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); }
+
+        /* --- ЛЕНТА СОБЫТИЙ --- */
+        #event-log {
+            background: #000; color: #f1c40f; font-family: monospace;
+            padding: 10px; border-radius: 5px; height: 200px; overflow-y: auto;
+            border: 1px solid #7f8c8d;
+        }
+        .log-entry { margin-bottom: 5px; padding-bottom: 5px; border-bottom: 1px solid #333; }
+        .player-move { color: #3498db; }
+        .bot-move { color: #f39c12; }
+        .win-msg { color: green; font-weight: bold; font-size: 1.2em; }
+
+        /* --- ЭКРАН ПОБЕДЫ --- */
+        #win-modal {
+            display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.8); z-index: 100;
+            justify-content: center; align-items: center; flex-direction: column;
+        }
+        .modal-content {
+            background: #2c3e50; padding: 30px; border-radius: 10px; text-align: center;
+            border: 3px solid white;
+            animation: pop-in 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+        @keyframes pop-in { from { transform: scale(0.5); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+        h2 { margin: 0; color: #f1c40f; }
+        p { color: #bdc3c7; }
+    </style>
+</head>
+<body>
+    <h1>Antiyoy: Stage 5 🎮</h1>
+
+    <!-- ПАНЕЛЬ АВТОРИЗАЦИИ -->
+    <div id="auth-panel" class="panel">
+        <h3>Вход / Регистрация</h3>
+        <input type="text" id="inp-username" placeholder="Имя пользователя">
+        <input type="password" id="inp-password" placeholder="Пароль">
+        <br>
+        <button onclick="register()">Регистрация</button>
+        <button class="secondary" onclick="login()">Вход</button>
+        <p id="status-msg" style="color: yellow; margin-top: 10px;"></p>
+    </div>
+
+    <!-- ПАНЕЛЬ ИГРЫ -->
+    <div id="game-panel" class="panel" style="display:none;">
+        <h3 id="game-title">Ожидание...</h3>
+        <div style="display:flex; gap:10px; margin-bottom:10px;">
+            <span>Ход: <b id="turn-status" style="color:#3498db;">...</b></span>
+            <button onclick="restartGame()" style="background:#2ecc71;">Новая игра</button>
+        </div>
+        
+        <div id="board-container"></div>
+        
+        <div style="margin-top:20px;">
+            <h4>📜 Лента событий:</h4>
+            <div id="event-log"></div>
+        </div>
+    </div>
+
+    <!-- ЭКРАН ПОБЕДЫ -->
+    <div id="win-modal">
+        <div class="modal-content">
+            <h2 id="win-title">🎉 ПОБЕДА! 🎉</h2>
+            <p id="win-desc">Ты разгромил армию бота!</p>
+            <br>
+            <button onclick="location.reload()" style="padding:15px 30px; font-size:1.2em;">Играть снова</button>
+        </div>
+    </div>
+
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+    <script>
+        let socket;
+        let currentUser = null;
+        let selectedCell = null; // {x, y}
+        let validTargets = []; // Массив {x,y} доступных целей
+
+        function logEvent(text, type = 'info') {
+            const log = document.getElementById('event-log');
+            const div = document.createElement('div');
+            div.className = 'log-entry';
+            
+            if (type === 'player') div.classList.add('player-move');
+            if (type === 'bot') div.classList.add('bot-move');
+            if (type === 'win') div.classList.add('win-msg');
+
+            div.innerText = text;
+            log.appendChild(div);
+            log.scrollTop = log.scrollHeight;
+        }
+
+        // --- АВТОРИЗАЦИЯ ---
+        async function register() {
+            const name = document.getElementById('inp-username').value;
+            const pass = document.getElementById('inp-password').value;
+            try {
+                const res = await fetch('/api/register', {
+                    method: 'POST', headers: {'Content-Type':'application/json'},
+                    body: JSON.stringify({username:name, password:pass})
+                });
+                const data = await res.json();
+                if(res.ok) alert('Успешно! Теперь войди.');
+                else alert(data.error);
+            } catch(e) { console.error(e); }
+        }
+
+        async function login() {
+            const name = document.getElementById('inp-username').value;
+            const pass = document.getElementById('inp-password').value;
+            try {
+                const res = await fetch('/api/login', {
+                    method: 'POST', headers: {'Content-Type':'application/json'},
+                    body: JSON.stringify({username:name, password:pass})
+                });
+                const data = await res.json();
+                if(res.ok) {
+                    currentUser = data.user;
+                    document.getElementById('status-msg').innerText = `Вошел: ${currentUser.username} (ID: ${currentUser.id})`;
+                    document.getElementById('auth-panel').style.display = 'none';
+                    document.getElementById('game-panel').style.display = 'block';
+                    
+                    socket = io('http://localhost:3000');
+                    socket.on('connect', () => logEvent('✅ Соединение установлено', 'info'));
+                    socket.on('game-state-sync', (data) => renderBoard(data.board));
+                    socket.on('game-update', handleGameUpdate);
+                } else {
+                    alert(data.error);
+                }
+            } catch(e) { console.error(e); }
+        }
+
+        // --- УПРАВЛЕНИЕ ИГРОЙ ---
+        function startVsBot() {
+            const roomName = 'room-' + Math.random().toString(36).substr(2, 5);
+            socket.emit('create-game-vs-bot', {
+                roomName: roomName,
+                userId: currentUser.id,
+                username: currentUser.username
+            });
+            logEvent('🗺️ Создана комната: ' + roomName, 'info');
+        }
+
+        function restartGame() {
+            location.reload();
+        }
+
+        // --- ЛОГИКА ВЫБОРА КЛЕТКИ ---
+        function selectCell(x, y) {
+            if (!selectedCell) {
+                // 1. Выбираем источник
+                selectedCell = { x, y };
+                logEvent(`🎯 Выбрана база: (${x},${y})`, 'player');
+                renderBoard(null); // Перерисовать для подсветки
+            } else {
+                // 2. Пытаемся сделать ход
+                const from = selectedCell;
+                const to = { x, y };
+
+                // Проверка: является ли эта клетка валидной целью?
+                if (!validTargets.some(t => t.x === to.x && t.y === to.y)) {
+                    alert('Нельзя пойти сюда! Выбери доступную клетку.');
+                    selectedCell = null;
+                    renderBoard(null);
+                    return;
+                }
+
+                socket.emit('make-move', { from, to });
+                
+                // Сброс
+                selectedCell = null;
+                validTargets = [];
+                renderBoard(null);
+            }
+        }
+
+        // --- ОТРИСОВКА ---
+        function renderBoard(boardData) {
+            const container = document.getElementById('board-container');
+            container.innerHTML = '';
+            
+            // Если boardData нет (просто хотим подсветить выбор), берем из глобальной игры? 
+            // Нет, лучше хранить состояние в памяти или запрашивать. Для MVP: если нет данных, рисуем пустой 5x5
+            const board = boardData || activeGamesBoard || []; 
+            
+            // Создаем сетку 5x5 если пусто
+            if (board.length === 0) {
+                for(let y=0; y<5; y++) for(let x=0; x<5; x++) {
+                    board.push({x, y, owner: null, troops: 0});
+                }
+            }
+
+            // Группируем в строки
+            const grid = [];
+            board.forEach(cell => {
+                if (!grid[cell.y]) grid[cell.y] = [];
+                grid[cell.y][cell.x] = cell;
+            });
+
+            grid.forEach(row => {
+                row.forEach(cell => {
+                    const div = document.createElement('div');
+                    div.className = 'cell';
+                    div.dataset.x = cell.x;
+                    div.dataset.y = cell.y;
+                    
+                    // Цвета
+                    if (cell.owner === null) div.classList.add('neutral');
+                    else if (cell.owner === currentUser.id) div.classList.add('owner-1');
+                    else div.classList.add('owner--1');
+
+                    // Подсветка выбора
+                    if (selectedCell && selectedCell.x === cell.x && selectedCell.y === cell.y) {
+                        div.style.borderColor = 'white';
+                        div.style.boxShadow = '0 0 15px rgba(255,255,255,0.5)';
+                    }
+
+                    // Подсветка валидных целей
+                    if (validTargets.some(t => t.x === cell.x && t.y === cell.y)) {
+                        div.classList.add('valid-target');
+                    }
+
+                    // Войска
+                    const troopDiv = document.createElement('div');
+                    troopDiv.className = 'troops';
+                    troopDiv.innerText = cell.troops > 0 ? cell.troops : '';
+                    div.appendChild(troopDiv);
+
+                    // Клик
+                    div.onclick = () => selectCell(cell.x, cell.y);
+                    container.appendChild(div);
+                });
+                container.appendChild(document.createElement('br'));
+            });
+        }
+
+        // Глобальная переменная для хранения доски между обновлениями (для подсветки)
+        let activeGamesBoard = []; 
+
+        function handleGameUpdate(data) {
+            activeGamesBoard = data.board; // Сохраняем состояние
+            
+            if (data.winner) {
+                document.getElementById('win-title').innerText = data.winner.username === currentUser.username ? '🎉 ПОБЕДА!' : '💀 ПОРАЖЕНИЕ';
+                document.getElementById('win-desc').innerText = data.winner.username + ' выиграл эту битву.';
+                document.getElementById('win-modal').style.display = 'flex';
+                logEvent('ИГРА ОКОНЧЕНА', 'win');
+                return;
+            }
+
+            // Логирование
+            if (data.nextTurn === currentUser.username) {
+                logEvent(`⏳ Твой ход!`, 'player');
+                document.getElementById('turn-status').innerText = 'Твой ход';
+                document.getElementById('turn-status').style.color = '#3498db';
+            } else {
+                logEvent(`🤖 Ход бота...`, 'bot');
+                document.getElementById('turn-status').innerText = 'Ход бота';
+                document.getElementById('turn-status').style.color = '#f39c12';
+            }
+
+            // Вычисляем валидные цели для игрока, если сейчас его ход
+            validTargets = [];
+            if (data.nextTurn === currentUser.username) {
+                data.board.forEach(cell => {
+                    if (cell.owner === currentUser.id && cell.troops > 1) {
+                        // Ищем соседей
+                        const neighbors = data.board.filter(c => 
+                            (c.x === cell.x && Math.abs(c.y - cell.y) === 1) ||
+                            (c.y === cell.y && Math.abs(c.x - cell.x) === 1)
+                        );
+                        neighbors.forEach(n => {
+                            // Можно атаковать врага ИЛИ укреплять свою (если есть лишние
