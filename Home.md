@@ -1641,4 +1641,234 @@ function processMove(roomName, playerId, fromCoords, toCoords) {
     
     // Если у текущего игрока (которому только что перешел ход) нет клеток -> он проиграл
     const nextPlayerId = game.players[game.currentTurnIndex].id;
-    const hasCells = game.board.some(c => c.
+    const hasCells = game.board.some(c => c.                                                          Отлично, давай финализируем проверку Этапа 3 и сразу перейдём к Этапу 4 (производство войск + подсказки).
+
+---
+
+## 🧪 Полный чек-лист теста Этапа 3 (Человек vs Бот)
+
+Выполняй строго по шагам. Если на каком-то шаге ошибка — скажи, разберём.
+
+### Шаг 1: Подготовка терминала
+Убедись, что сервер запущен:
+```bash
+node server.js
+```
+Ты должен видеть:
+*   `✅ База данных готова`
+*   `🚀 Сервер запущен на порту 3000`
+
+> ⚠️ **Важно:** Если ты менял код в `server.js`, обязательно перезапусти сервер командой выше.
+
+### Шаг 2: Регистрация и вход (через браузер)
+1.  Открой `index.html` в браузере (просто перетащи файл или открой локально).
+2.  Введи:
+    *   Username: `alex`
+    *   Password: `12345`
+3.  Нажми **«Регистрация»**.
+    *   Если увидишь «Успешно! Теперь войди» — отлично.
+4.  Снова введи те же данные и нажми **«Вход»**.
+    *   **Что должно произойти:** Панель входа исчезнет, появится игровое поле (серые квадраты), кнопка **«Начать игру против Бота»** станет активной. В логе (чёрное окно внизу) появится `✅ Соединение с сервером установлено`.
+
+### Шаг 3: Запуск игры
+1.  Нажми кнопку **«Начать игру против Бота»**.
+2.  **Что должно появиться:**
+    *   Карта раскрасится: твои клетки — **красные**, клетки бота — **зелёные**, нейтральные — серые.
+    *   Статус: **«Ход: Alex»**.
+    *   В логе: `⏳ Бот думает...` (это нормально, бот ждёт твоего хода).
+
+### Шаг 4: Проверка валидации (Критично!)
+Попробуй сделать **невозможный ход**, чтобы убедиться, что сервер защищает игру:
+1.  Кликни на **зелёную** клетку (территория бота).
+2.  Кликни на любую другую клетку.
+    *   **Ожидаемый результат:** Всплывёт `alert` с текстом «Ошибка хода: Эта клетка не ваша!».
+3.  Найди свою красную клетку, где всего **1 солдат** (если есть). Кликни на неё, потом на соседнюю свою.
+    *   **Ожидаемый результат:** `alert` «Ошибка хода: Нужно больше 1 войска для атаки/перемещения».
+
+### Шаг 5: Проверка механики боя
+1.  Найди свою клетку с **5 солдатами** (стартовая база).
+2.  Кликни на неё.
+3.  Кликни на соседнюю **зелёную** клетку бота (там обычно 1–2 солдата).
+    *   **Ожидаемый результат:**
+        *   Клетка бота станет красной.
+        *   Число войск пересчитается (у тебя уменьшится, у новой клетки появится остаток).
+        *   Бот сразу сделает ответный ход (ты увидишь, как какая-то клетка станет зелёной).
+        *   Статус сменится на **«Ход: AI Bot»**, потом снова на **«Ход: Alex»**.
+
+✅ **Если ты видел смену цветов, получал ошибки при неправильных ходах и бот отвечал на твои атаки — Этап 3 полностью рабочий!** Напиши «Готово», и мы внедряем производство (Этап 4).
+
+---
+
+## 🚀 Этап 4: Производство войск (Production) + Подсказки
+
+Сейчас игра слишком быстрая. Добавим механику, которая есть в Antiyoy: **в конце каждого хода на каждой твоей клетке появляется +1 солдат**. Это сделает партию стратегической.
+
+Также добавим всплывающую подсказку при наведении: сколько войск нужно, чтобы захватить эту клетку.
+
+### 1. Обновляем `server.js`
+
+Найди функцию `processMove` и **полностью замени** её на этот код (добавлен блок «ПРОИЗВОДСТВО»):
+
+```javascript
+function processMove(roomName, playerId, fromCoords, toCoords) {
+    const game = activeGames[roomName];
+    if (!game || game.status !== 'active') return { success: false, error: 'Игра не активна' };
+
+    const currentPlayer = game.players[game.currentTurnIndex];
+    
+    // Проверка очереди
+    if (currentPlayer.id !== playerId) {
+        return { success: false, error: 'Не ваш ход!' };
+    }
+
+    const fromCell = game.board.find(c => c.x === fromCoords.x && c.y === fromCoords.y);
+    const toCell = game.board.find(c => c.x === toCoords.x && c.y === toCoords.y);
+
+    if (!fromCell || !toCell) return { success: false, error: 'Неверные координаты' };
+    if (fromCell.owner !== playerId) return { success: false, error: 'Эта клетка не ваша!' };
+    if (fromCell.troops <= 1) return { success: false, error: 'Нужно больше 1 войска' };
+
+    // --- ЛОГИКА БОЯ ---
+    if (toCell.owner === playerId) {
+        // Перемещение внутри своих земель
+        fromCell.troops--;
+        toCell.troops++;
+    } else {
+        // АТАКА
+        if (fromCell.troops > toCell.troops) {
+            const losses = toCell.troops + 1; // Потери: все враги + 1 свой погибший
+            fromCell.troops -= losses;
+            
+            toCell.owner = playerId;
+            toCell.troops = Math.max(1, fromCell.troops);
+        } else {
+            return { success: false, error: 'Слишком слабая атака!' };
+        }
+    }
+
+    // Переход хода
+    game.currentTurnIndex = (game.currentTurnIndex + 1) % game.players.length;
+    
+    // --- ЭТАП ПРОИЗВОДСТВА (НОВЫЙ) ---
+    // После хода игрока, ВСЕ его клетки получают +1 войска (лимит 20)
+    game.board.forEach(cell => {
+        if (cell.owner === playerId && cell.troops < 20) {
+            cell.troops += 1;
+        }
+    });
+
+    // --- ПРОВЕРКА ПОБЕДЫ ---
+    const owners = [...new Set(game.board.map(c => c.owner).filter(o => o !== null))];
+    
+    if (owners.length === 1) {
+        game.status = 'finished';
+        const winnerObj = game.players.find(p => p.id === owners[0]);
+        return { 
+            success: true, 
+            move: { from: fromCoords, to: toCoords }, 
+            winner: winnerObj, 
+            finished: true 
+        };
+    }
+    
+    // Формируем данные для отправки клиенту
+    const nextPlayer = game.players[game.currentTurnIndex];
+    const isGameOver = owners.length === 0; // На случай ничьей (все умерли)
+
+    return { 
+        success: true, 
+        move: { from: fromCoords, to: toCoords },
+        nextTurn: nextPlayer.username,
+        board: game.board,
+        isFinished: isGameOver
+    };
+}
+```
+
+### 2. Обновляем `index.html` (Добавляем подсказки)
+
+Замени функцию `renderBoard` в твоём `index.html` на эту версию. Она добавляет всплывающую подсказку: *«Нужно X войск для захвата»*.
+
+```javascript
+        function renderBoard(board) {
+            const container = document.getElementById('board-container');
+            container.innerHTML = '';
+            
+            const grid = [];
+            board.forEach(cell => {
+                if (!grid[cell.y]) grid[cell.y] = [];
+                grid[cell.y][cell.x] = cell;
+            });
+
+            grid.forEach(row => {
+                row.forEach(cell => {
+                    const div = document.createElement('div');
+                    div.className = 'cell';
+                    div.dataset.x = cell.x;
+                    div.dataset.y = cell.y;
+                    
+                    // Цвета
+                    if (cell.owner === null) div.classList.add('neutral');
+                    else if (cell.owner === currentUser.id) div.classList.add('owner-1');
+                    else div.classList.add('owner--1');
+
+                    // Войска
+                    const troopDiv = document.createElement('div');
+                    troopDiv.className = 'troops';
+                    troopDiv.innerText = cell.troops;
+                    div.appendChild(troopDiv);
+
+                    // --- ПОДСКАЗКА (НОВЫЙ БЛОК) ---
+                    let tooltipText = '';
+                    if (cell.owner !== currentUser.id && cell.owner !== null) {
+                        // Если клетка вражеская, считаем, сколько нужно для атаки
+                        const needed = cell.troops + 1;
+                        tooltipText = `Нужно ${needed} войск`;
+                    } else if (cell.owner === null) {
+                        tooltipText = 'Нейтральная (захвати!)';
+                    }
+                    
+                    if (tooltipText) {
+                        div.title = tooltipText; // Всплывающая подсказка браузера
+                    }
+                    // --------------------------------
+
+                    // Клик
+                    div.onclick = () => selectCell(cell.x, cell.y);
+                    
+                    container.appendChild(div);
+                });
+                container.appendChild(document.createElement('br'));
+            });
+        }
+```
+
+*(Остальные части `index.html` менять не нужно, они остаются как в Этапе 3).*
+
+---
+
+## 🧪 Как протестировать Этап 4
+
+1.  **Перезапусти сервер:** `node server.js` (чтобы подхватил новую логику производства).
+2.  Открой браузер, войди как `alex`.
+3.  Начни игру против бота.
+4.  Сделай один ход (атакуй бота).
+5.  **Наблюдай магию:**
+    *   После твоего хода и хода бота, посмотри на свои красные клетки.
+    *   Наведи мышку на любую свою клетку.
+    *   **Результат:** Ты увидишь всплывающее окошко. Если клетка вражеская — там будет написано «Нужно X войск».
+    *   Посмотри на цифры войск: они должны расти после каждого твоего хода (даже если ты не двигался).
+
+### Что проверить обязательно:
+1.  **Лимит производства:** Попробуй накопить много войск. Они не должны расти выше 20 (защита от переполнения).
+2.  **Подсказка:** Наведи на клетку бота с 5 солдатами. Подсказка должна сказать «Нужно 6 войск». Попробуй атаковать 5 солдатами — получишь ошибку. Атакуй 6 — победа.
+
+---
+
+### 🚀 Что будет дальше? (Этап 5)
+Когда подтвердишь, что Этап 4 работает (производство и подсказки), мы сделаем:
+1.  **Анимацию захвата:** Клетки будут плавно менять цвет, а не резко.
+2.  **Историю ходов:** Внизу появится список: «Alex захватил клетку (1,1)», «Bot укрепил (3,3)».
+3.  **Экран победы:** Красивое всплывающее окно вместо простого `alert`.
+
+**Жду твой отчёт:** Напиши **«Готово»**, если видишь рост войск и подсказки работают, или **«Ошибка»** + описание проблемы, если что-то не так. И мы идём дальше! 😎
